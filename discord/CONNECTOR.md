@@ -102,7 +102,7 @@ discord.py set-avatar --file <path>
 
 - The helper is REST-only. Wake-up listening is separate: `listener/gateway_listener.py` (Gateway) plus `listener/rest_poller.py` (REST gap-filling every 20s), watched by the `discord-watchdog` hook every 15s. See `listener/README.md`.
 
-- The bot can only see servers it has been invited to and channels its role can view. Speaking-bot permissions: View Channels, Send Messages, Read Message History, Attach Files, Embed Links, Add Reactions, Create Public Threads, Send Messages in Threads.
+- The bot can only see servers it has been invited to and channels its role can view. Speaking-bot permissions: View Channels, Send Messages, Read Message History, Attach Files, Embed Links, Add Reactions, Create Public Threads, Send Messages in Threads. Optional: `pin`/`unpin` and deleting other users' messages additionally require Manage Messages (not in the minimal set); editing/deleting the bot's own messages does not.
 
 ## Related skills
 

@@ -10,6 +10,7 @@
 4. 邀請連結（OAuth2 → URL Generator）：scope 勾 `bot`，權限只給最小集合：
    - 發言 Bot（8 項）：View Channels、Send Messages、Read Message History、Attach Files、Embed Links、Add Reactions、Create Public Threads、Send Messages in Threads（不給 Administrator、Mention Everyone）
    - 純監聽 Bot：只要 View Channels + Read Message History（permissions 整數 `66560`），不給發言權限。
+   - 選配：`pin`/`unpin`、刪除他人訊息需額外開 **Manage Messages** 權限，不在上述最小集合內；不需要這兩個功能就不要開。`edit`/`delete` 自己 Bot 的訊息不受影響，無需此權限。
 5. 用邀請連結把 Bot 拉進伺服器。
 
 ## 2. Token 安全交接
