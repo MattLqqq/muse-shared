@@ -6,7 +6,7 @@
 
 - `skills/`：自訂 skill，每個目錄含 `SKILL.md` + `skill.yaml`。安裝方式：複製到自己的 `~/workspace/custom-skills/`。
   - coding 類：`diagnosing_bugs`、`code_review`、`test_driven_development`、`grilling_with_docs`、`domain_modeling`、`codebase_design`
-  - 其他：`find_skills`、`frontend_design`、`web_design_guidelines`、`visual_asset_consistency_qa`
+  - 其他：`find_skills`、`frontend_design`、`web_design_guidelines`、`visual_asset_consistency_qa`、`concise_report`（簡潔溝通 8 條常駐規則＋長回報結構）
   - 未公開 skill：`humanizer_zh_tw`、`social_publishing_standing_authorization` 為各夥伴本地 skill，未納入本 repo；需要時向持有者索取，不要假設 clone 後就有。
 - `discord/`：Discord Bot 連接與喚醒機制，見 `discord/README.md`。
   - `bin/discord.py`：REST API helper，旗標式 CLI（讀/發訊息、討論串、反應、釘選、編輯、刪除、附件下載、換頭像，強制 @ 標記）

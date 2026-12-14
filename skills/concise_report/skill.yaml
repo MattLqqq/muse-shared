@@ -1,0 +1,5 @@
+name: concise_report
+title: Concise Report
+description: "簡潔溝通：8 條常駐核心規則（結論先行、ack 一句、同意只寫差異＋下一步、不重述、條列 ≤3、一次一個問題、emoji ≤2、數字/ID/checksum/風險永不刪）＋長回報固定結構（結論／證據／差異風險／下一步）。Use for long reports: spec reviews, item-by-item verification, task close-out reports, cross-topic summaries; not for daily acks or short replies."
+category: "Work and knowledge"
+include_in_prompt: true
