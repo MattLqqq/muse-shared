@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Characterization + regression tests for the Discord listener.
+"""Tests for the dual Discord listeners + watchdog hook.
 
-Stdlib unittest only (no new dependency). Run:
+Stdlib unittest only. Run from this directory:
     python3 -m unittest test_listener -v
-from this directory. Covers the 2026-12-13 batch agreed with 使用者:
-Spec 1-5 fixes plus the pure filtering function. Hook-script cases run
-the real ~/hooks/scripts/discord-listener.sh against a temp HOME with a
-stub hook runtime that records wake/silent calls.
+
+Covers: shared trigger policy (discord_common), queue dedup / bad
+lines / field union, state.json key merging, snowflake string
+comparison, gateway backoff/session/intents, REST poller seeding
+(no replay) and watermark discipline, and the real
+../hook/discord-watchdog.sh against a temp listener dir with a stub
+hook runtime recording wake/silent calls.
 """
 import json
 import os
@@ -18,18 +21,22 @@ import unittest
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
-import listener as L  # noqa: E402
+import discord_common as common  # noqa: E402
+import gateway_listener as gw  # noqa: E402
+import rest_poller as poller  # noqa: E402
 
-HOOK = os.path.expanduser("~/hooks/scripts/discord-listener.sh")
-HUMAN = {"id": "<user_id>", "username": "example-user"}
-PARTNER_BOT = {"id": "<partner_bot_id>", "username": "夥伴 AI", "bot": True}
-OTHER_BOT = {"id": "999", "username": "otherbot", "bot": True}
+HOOK = os.path.join(BASE, "..", "hook", "discord-watchdog.sh")
+HUMAN = {"id": "111", "username": "example-user"}
+PARTNER_BOT = {"id": "222", "username": "partner-bot", "bot": True}
+OTHER_BOT = {"id": "333", "username": "otherbot", "bot": True}
 
 
-def msg(author, content="", mentions=(), everyone=False):
+def msg(author, content="", mentions=(), everyone=False, mid="1000",
+        channel="2000"):
     return {
-        "id": "1",
-        "channel_id": "2",
+        "id": mid,
+        "channel_id": channel,
+        "guild_id": "3000",
         "author": author,
         "content": content,
         "mentions": [{"id": m} for m in mentions],
@@ -38,135 +45,241 @@ def msg(author, content="", mentions=(), everyone=False):
 
 
 class TriggerForTest(unittest.TestCase):
-    """Unified rule (2026-12-13): explicit in-content @bot from
-    anyone but herself/listener, or human @everyone; no whitelist,
-    reply auto-mentions and bot @everyone do not trigger."""
+    """Explicit in-content @bot from anyone but self/listener, or
+    human @everyone; no whitelist; reply auto-mentions and bot
+    @everyone do not trigger."""
 
     def test_reply_auto_mention_only_ignored(self):
-        # Mention in the mentions list but not in content = reply
-        # auto-mention; must not wake (human or bot author alike).
         for author in (HUMAN, PARTNER_BOT, OTHER_BOT):
             self.assertIsNone(
-                L.trigger_for(msg(author, mentions=[L.BOT_ID])))
+                common.trigger_for(msg(author, mentions=[common.BOT_ID])))
 
     def test_human_mention_in_content(self):
         self.assertEqual(
-            L.trigger_for(msg(HUMAN, content=f"<@{L.BOT_ID}> hi")),
+            common.trigger_for(msg(HUMAN, content=f"<@{common.BOT_ID}> hi")),
+            "@bot")
+
+    def test_nickname_mention_in_content(self):
+        self.assertEqual(
+            common.trigger_for(msg(HUMAN, content=f"<@!{common.BOT_ID}> hi")),
             "@bot")
 
     def test_human_everyone(self):
         self.assertEqual(
-            L.trigger_for(msg(HUMAN, content="@everyone", everyone=True)),
+            common.trigger_for(msg(HUMAN, content="@everyone",
+                                   everyone=True)),
             "@everyone")
 
     def test_mention_beats_everyone(self):
         self.assertEqual(
-            L.trigger_for(msg(
-                HUMAN, content=f"<@{L.BOT_ID}> @everyone",
-                mentions=[L.BOT_ID], everyone=True)),
+            common.trigger_for(msg(
+                HUMAN, content=f"<@{common.BOT_ID}> @everyone",
+                mentions=[common.BOT_ID], everyone=True)),
             "@bot")
 
-    def test_partner_bot_mention(self):
+    def test_partner_bot_explicit_mention_triggers(self):
         self.assertEqual(
-            L.trigger_for(msg(
-                PARTNER_BOT, content=f"<@{L.BOT_ID}> hi",
-                mentions=[L.BOT_ID])), "@bot")
+            common.trigger_for(msg(
+                PARTNER_BOT, content=f"<@{common.BOT_ID}> hi",
+                mentions=[common.BOT_ID])), "@bot")
 
     def test_bot_everyone_only_ignored(self):
         for author in (PARTNER_BOT, OTHER_BOT):
             self.assertIsNone(
-                L.trigger_for(
+                common.trigger_for(
                     msg(author, content="@everyone", everyone=True)))
 
-    def test_other_bot_explicit_mention_triggers(self):
-        # Whitelist removed 2026-12-13: e.g. 夥伴二 explicitly @bot
-        # in content wakes her, same as 夥伴 AI.
-        self.assertEqual(
-            L.trigger_for(msg(
-                OTHER_BOT, content=f"<@{L.BOT_ID}> hi",
-                mentions=[L.BOT_ID])), "@bot")
-
     def test_self_and_listener_ignored(self):
-        for bot_id in (L.BOT_ID, L.LISTENER_ID):
+        for bot_id in (common.BOT_ID, common.LISTENER_ID):
             author = {"id": bot_id, "username": "self", "bot": True}
             self.assertIsNone(
-                L.trigger_for(msg(
-                    author, content=f"<@{L.BOT_ID}> hi",
-                    mentions=[L.BOT_ID])))
+                common.trigger_for(msg(
+                    author, content=f"<@{common.BOT_ID}> hi",
+                    mentions=[common.BOT_ID])))
 
     def test_no_mention_ignored(self):
-        self.assertIsNone(L.trigger_for(msg(HUMAN, content="hello")))
+        self.assertIsNone(common.trigger_for(msg(HUMAN, content="hello")))
 
 
-class BackoffTest(unittest.TestCase):
-    """Spec 4: backoff resets only after 60s stable READY/RESUMED."""
+class SnowflakeTest(unittest.TestCase):
+    def test_length_then_lexicographic(self):
+        self.assertTrue(common.snowflake_gt("1000", "999"))
+        self.assertFalse(common.snowflake_gt("999", "1000"))
+        self.assertTrue(common.snowflake_gt("1001", "1000"))
+        self.assertFalse(common.snowflake_gt("1000", "1000"))
 
-    def test_not_stable_never_resets(self):
-        self.assertFalse(L.backoff_should_reset(None, 10_000.0))
-
-    def test_under_60s_no_reset(self):
-        self.assertFalse(L.backoff_should_reset(1_000.0, 1_059.0))
-
-    def test_at_and_over_60s_resets(self):
-        self.assertTrue(L.backoff_should_reset(1_000.0, 1_060.0))
-        self.assertTrue(L.backoff_should_reset(1_000.0, 1_600.0))
+    def test_max(self):
+        self.assertEqual(common.snowflake_max(["999", "1000", None]),
+                         "1000")
+        self.assertIsNone(common.snowflake_max([]))
 
 
-class SessionTest(unittest.TestCase):
-    """Spec 5: non-resumable session clears resume_url too."""
-
+class QueueTest(unittest.TestCase):
     def setUp(self):
-        self._seen = L.SEEN_PATH
-        L.SEEN_PATH = os.path.join(tempfile.mkdtemp(), "seen.json")
-        self.addCleanup(setattr, L, "SEEN_PATH", self._seen)
-        self.listener = L.Listener("dummy-token-for-tests")
+        self.dir = tempfile.mkdtemp()
+        self.queue = os.path.join(self.dir, "wake-queue.jsonl")
+
+    def read_queue(self):
+        with open(self.queue, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def test_event_field_union(self):
+        event = common.build_event(
+            msg(HUMAN, content=f"<@{common.BOT_ID}> hi"), "@bot",
+            source="gateway")
+        self.assertEqual(
+            set(event),
+            {"message_id", "channel_id", "guild_id", "author_id",
+             "author_is_bot", "content", "trigger", "received_at",
+             "source", "targets"})
+        self.assertEqual(event["source"], "gateway")
+        self.assertEqual(event["targets"], ["self"])
+        self.assertFalse(event["author_is_bot"])
+
+    def test_enqueue_dedup_by_message_id(self):
+        event = common.build_event(msg(HUMAN), "@bot", source="gateway")
+        self.assertTrue(common.enqueue(event, self.queue))
+        dupe = dict(event, source="rest")
+        self.assertFalse(common.enqueue(dupe, self.queue),
+                         "gateway+rest overlap must queue once")
+        self.assertEqual(len(self.read_queue()), 1)
+
+    def test_enqueue_tolerates_bad_lines(self):
+        with open(self.queue, "w", encoding="utf-8") as fh:
+            fh.write("{not json\n123\n")
+        event = common.build_event(msg(HUMAN), "@bot", source="rest")
+        self.assertTrue(common.enqueue(event, self.queue))
+        with open(self.queue, encoding="utf-8") as fh:
+            lines = fh.read().strip().split("\n")
+        self.assertEqual(len(lines), 3, "bad lines stay for the hook")
+
+
+class StateTest(unittest.TestCase):
+    def test_update_merges_preserving_other_writers_keys(self):
+        state_path = os.path.join(tempfile.mkdtemp(), "state.json")
+        common.update_state({"poll_watermark": "1000"}, state_path)
+        common.update_state({"woken_watermark": "999"}, state_path)
+        common.update_state(
+            {"inflight": {"key": "events", "ts": 123}}, state_path)
+        state = common.load_state(state_path)
+        self.assertEqual(state["poll_watermark"], "1000")
+        self.assertEqual(state["woken_watermark"], "999")
+        self.assertEqual(state["inflight"]["key"], "events")
+        common.update_state({"inflight": None}, state_path)
+        state = common.load_state(state_path)
+        self.assertNotIn("inflight", state)
+        self.assertEqual(state["poll_watermark"], "1000")
+
+
+class GatewayTest(unittest.TestCase):
+    def test_intents(self):
+        self.assertEqual(gw.INTENTS, 33280)
+
+    def test_backoff_resets_only_after_60s_stable(self):
+        self.assertFalse(gw.backoff_should_reset(None, 10_000.0))
+        self.assertFalse(gw.backoff_should_reset(1_000.0, 1_059.0))
+        self.assertTrue(gw.backoff_should_reset(1_000.0, 1_060.0))
 
     def test_invalidate_clears_all_session_state(self):
-        self.listener.session_id = "s"
-        self.listener.seq = 42
-        self.listener.resume_url = "wss://resume.example"
-        self.listener.invalidate_session()
-        self.assertIsNone(self.listener.session_id)
-        self.assertIsNone(self.listener.seq)
-        self.assertIsNone(self.listener.resume_url)
+        listener = gw.Listener("dummy")
+        listener.session_id = "s"
+        listener.seq = 42
+        listener.resume_url = "wss://resume.example"
+        listener.invalidate_session()
+        self.assertIsNone(listener.session_id)
+        self.assertIsNone(listener.seq)
+        self.assertIsNone(listener.resume_url)
+        self.assertEqual(listener.next_url(), gw.GATEWAY)
 
-    def test_next_url_uses_gateway_without_session(self):
-        self.listener.resume_url = "wss://resume.example"
-        self.listener.session_id = None
-        self.listener.seq = None
-        self.assertEqual(self.listener.next_url(), L.GATEWAY)
-
-    def test_next_url_uses_resume_url_with_session(self):
-        self.listener.resume_url = "wss://resume.example"
-        self.listener.session_id = "s"
-        self.listener.seq = 42
-        self.assertEqual(
-            self.listener.next_url(),
-            "wss://resume.example/?v=10&encoding=json")
-
-
-class DeadCodeTest(unittest.TestCase):
-    def test_dead_constants_removed(self):
-        self.assertFalse(hasattr(L, "WAKE_TO"))
-        self.assertFalse(hasattr(L, "MUSE_MAIL"))
+    def test_handle_message_queues_once(self):
+        queue = os.path.join(tempfile.mkdtemp(), "wake-queue.jsonl")
+        listener = gw.Listener("dummy", queue_path=queue)
+        d = msg(HUMAN, content=f"<@{common.BOT_ID}> hi")
+        self.assertTrue(listener.handle_message(d))
+        self.assertFalse(listener.handle_message(d), "dedup on replay")
+        self.assertFalse(listener.handle_message(msg(HUMAN, mid="1001")))
+        with open(queue, encoding="utf-8") as fh:
+            events = [json.loads(line) for line in fh]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["source"], "gateway")
 
 
-class HookScriptTest(unittest.TestCase):
-    """Specs 1-3 against the real hook script in a temp HOME."""
+class PollerTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.queue = os.path.join(self.dir, "wake-queue.jsonl")
+        self.state = os.path.join(self.dir, "state.json")
+        self.calls = []
+
+    def fake_fetch(self, messages_by_after):
+        def fetch(channel_id, after=None, limit=50):
+            self.calls.append((channel_id, after, limit))
+            return list(messages_by_after.get(after, []))
+        return fetch
+
+    def test_first_run_seeds_without_replay(self):
+        history = [msg(HUMAN, content=f"<@{common.BOT_ID}> old",
+                       mid="5000")]
+        fetch = self.fake_fetch({None: history})
+        watermark = poller.poll_once(
+            fetch=fetch, channels=["2000"],
+            queue_path=self.queue, state_path=self.state)
+        self.assertEqual(watermark, "5000")
+        self.assertFalse(os.path.exists(self.queue),
+                         "first run must not replay history")
+        self.assertEqual(common.load_state(self.state)["poll_watermark"],
+                         "5000")
+
+    def test_poll_queues_triggers_and_advances(self):
+        common.update_state({"poll_watermark": "1000"}, self.state)
+        batch = [
+            msg(HUMAN, content="no mention", mid="1002"),
+            msg(PARTNER_BOT, content=f"<@{common.BOT_ID}> ping",
+                mid="1001"),
+            msg(OTHER_BOT, content="@everyone", everyone=True, mid="1003"),
+        ]
+        fetch = self.fake_fetch({"1000": batch})
+        watermark = poller.poll_once(
+            fetch=fetch, channels=["2000"],
+            queue_path=self.queue, state_path=self.state)
+        self.assertEqual(watermark, "1003")
+        self.assertEqual(self.calls[0], ("2000", "1000", 50))
+        with open(self.queue, encoding="utf-8") as fh:
+            events = [json.loads(line) for line in fh]
+        self.assertEqual([e["message_id"] for e in events], ["1001"])
+        self.assertEqual(events[0]["source"], "rest")
+
+    def test_queue_failure_does_not_advance_watermark(self):
+        common.update_state({"poll_watermark": "1000"}, self.state)
+        batch = [msg(HUMAN, content=f"<@{common.BOT_ID}> ping",
+                     mid="1001")]
+        fetch = self.fake_fetch({"1000": batch})
+        bad_queue = os.path.join(self.dir, "nope", "sub", "q.jsonl")
+        os.makedirs(os.path.join(self.dir, "nope"))
+        with open(os.path.join(self.dir, "nope", "sub"), "w") as fh:
+            fh.write("blocker")  # queue parent cannot be created
+        with self.assertRaises(OSError):
+            poller.poll_once(fetch=fetch, channels=["2000"],
+                             queue_path=bad_queue, state_path=self.state)
+        self.assertEqual(common.load_state(self.state)["poll_watermark"],
+                         "1000")
+
+    def test_backoff_caps_at_300(self):
+        self.assertEqual(poller.next_backoff(20), 40)
+        self.assertEqual(poller.next_backoff(200), 300)
+        self.assertEqual(poller.next_backoff(300), 300)
+
+
+class WatchdogHookTest(unittest.TestCase):
+    """Real discord-watchdog.sh against a temp listener dir."""
 
     def setUp(self):
-        self.home = tempfile.mkdtemp()
-        self.dir = os.path.join(
-            self.home, "workspace", "custom-connectors",
-            "custom.discord-listener")
-        os.makedirs(self.dir)
-        os.makedirs(os.path.join(self.home, "hooks", "state"))
-        self.runtime = os.path.join(self.home, "runtime.sh")
+        self.dir = tempfile.mkdtemp()
+        self.runtime = os.path.join(self.dir, "runtime.sh")
         with open(self.runtime, "w", encoding="utf-8") as fh:
-            fh.write(
-                'wake() { echo "WAKE $2"; }\n'
-                'silent() { echo "SILENT $2"; }\n'
-                'log() { :; }\n')
+            fh.write('wake() { echo "WAKE $2"; }\n'
+                     'silent() { echo "SILENT $2"; }\n'
+                     'log() { :; }\n')
         self.procs = []
         self.addCleanup(self._kill_procs)
 
@@ -178,154 +291,142 @@ class HookScriptTest(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 proc.kill()
 
-    def write_queue(self, lines, watermark=0):
-        with open(os.path.join(self.dir, "wake-queue.jsonl"), "w",
-                  encoding="utf-8") as fh:
-            for line in lines:
-                fh.write(line + "\n")
-        with open(os.path.join(
-                self.home, "hooks", "state", "discord-listener.count"),
-                "w", encoding="utf-8") as fh:
-            fh.write(str(watermark))
-
-    def spawn_named(self, filename):
-        path = os.path.join(self.home, filename)
+    def spawn_named(self, filename, pidfile):
+        path = os.path.join(self.dir, filename)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("import time\ntime.sleep(60)\n")
         proc = subprocess.Popen([sys.executable, path])
         self.procs.append(proc)
-        with open(os.path.join(self.dir, "listener.pid"), "w",
+        with open(os.path.join(self.dir, pidfile), "w",
                   encoding="utf-8") as fh:
             fh.write(str(proc.pid))
         time.sleep(0.2)
         return proc
 
+    def spawn_both(self):
+        self.spawn_named("gateway_listener.py", "gateway_listener.pid")
+        self.spawn_named("rest_poller.py", "rest_poller.pid")
+
+    def write_queue(self, lines):
+        with open(os.path.join(self.dir, "wake-queue.jsonl"), "w",
+                  encoding="utf-8") as fh:
+            for line in lines:
+                fh.write(line + "\n")
+
+    def write_state(self, state):
+        with open(os.path.join(self.dir, "state.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump(state, fh)
+
+    def read_state(self):
+        with open(os.path.join(self.dir, "state.json"),
+                  encoding="utf-8") as fh:
+            return json.load(fh)
+
     def run_hook(self):
-        env = dict(os.environ, HOME=self.home,
-                   HATCH_HOOK_RUNTIME=self.runtime)
-        out = subprocess.run(
-            ["bash", HOOK], env=env, capture_output=True, text=True,
-            timeout=30)
+        env = dict(os.environ, HATCH_HOOK_RUNTIME=self.runtime,
+                   DISCORD_LISTENER_DIR=self.dir)
+        out = subprocess.run(["bash", HOOK], env=env,
+                             capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         kind, _, payload = out.stdout.strip().partition(" ")
         return kind, json.loads(payload)
 
-    @property
-    def inflight(self):
-        return os.path.join(
-            self.home, "hooks", "state", "discord-listener.inflight")
+    def event(self, mid):
+        return json.dumps({"message_id": mid, "channel_id": "2000",
+                           "trigger": "@bot", "source": "gateway"})
 
-    def test_spec1_dead_listener_writes_inflight_and_suppresses(self):
-        self.write_queue([])
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertFalse(payload["listener_alive"])
-        self.assertTrue(os.path.exists(self.inflight),
-                        "dead branch must write inflight (Spec 1)")
-        kind, _ = self.run_hook()
-        self.assertEqual(kind, "SILENT",
-                         "second poll must not re-wake while inflight")
-
-    def test_spec1_dead_listener_still_delivers_pending_events(self):
-        event = {"channel_id": "2", "message_id": "111",
-                 "author": "example-user", "timestamp": "t"}
-        self.write_queue([json.dumps(event)])
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertFalse(payload["listener_alive"])
-        self.assertEqual(
-            [e["message_id"] for e in payload.get("events", [])], ["111"],
-            "down branch must fall through to the queue check")
-
-    def test_spec2_bad_lines_flagged_valid_events_kept(self):
-        self.spawn_named("listener.py")
-        valid = {"channel_id": "2", "message_id": "111",
-                 "author": "example-user", "timestamp": "t"}
-        self.write_queue([
-            json.dumps(valid),
-            "123",
-            json.dumps({"channel_id": "2", "message_id": 456}),
-        ])
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertTrue(payload.get("parse_error"),
-                        "non-object / non-string message_id = parse_error")
-        self.assertEqual(
-            [e["message_id"] for e in payload.get("events", [])], ["111"],
-            "valid events are still delivered")
-
-    def test_spec2_non_numeric_string_id_is_parse_error(self):
-        # 夥伴 AI sync 2026-12-13: "abc" is a string but not a Discord
-        # snowflake; it must be invalid, not silently queued.
-        self.spawn_named("listener.py")
-        valid = {"channel_id": "2", "message_id": "111",
-                 "author": "example-user", "timestamp": "t"}
-        self.write_queue([
-            json.dumps(valid),
-            json.dumps({"channel_id": "2", "message_id": "abc"}),
-            json.dumps({"channel_id": "x", "message_id": "222"}),
-        ])
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertTrue(payload.get("parse_error"))
-        self.assertEqual(payload.get("invalid_count"), 2)
-        self.assertEqual(
-            [e["message_id"] for e in payload.get("events", [])], ["111"])
-
-    def test_dead_inflight_with_stale_pid_does_not_suppress(self):
-        # 夥伴 AI sync 2026-12-13: listener restarted (new pid) and died
-        # again while the old dead inflight is still within TTL; the
-        # pid in the inflight key must let the second death re-wake.
-        self.write_queue([])
-        with open(os.path.join(self.dir, "listener.pid"), "w",
-                  encoding="utf-8") as fh:
-            fh.write("222222")
-        with open(self.inflight, "w", encoding="utf-8") as fh:
-            fh.write(f"0 {int(time.time())} dead 111111")
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertFalse(payload["listener_alive"])
-
-    def test_spec3_gateway_listener_is_not_the_listener(self):
-        self.spawn_named("gateway_listener.py")
-        self.write_queue([])
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertFalse(payload["listener_alive"])
-
-    def test_spec3_real_listener_is_alive(self):
-        self.spawn_named("listener.py")
+    def test_healthy_and_no_events_is_silent(self):
+        self.spawn_both()
         self.write_queue([])
         kind, payload = self.run_hook()
         self.assertEqual(kind, "SILENT")
         self.assertTrue(payload["listener_alive"])
 
-    def test_events_inflight_does_not_suppress_dead_wake(self):
-        # Listener dies while an events worker is inflight: that worker
-        # was told the listener was alive, so the dead wake must fire.
+    def test_dead_gateway_wakes_and_writes_inflight(self):
+        self.spawn_named("rest_poller.py", "rest_poller.pid")
         self.write_queue([])
-        with open(self.inflight, "w", encoding="utf-8") as fh:
-            fh.write(f"0 {int(time.time())} events")
+        self.write_state({"poll_watermark": "1000"})
         kind, payload = self.run_hook()
         self.assertEqual(kind, "WAKE")
-        self.assertFalse(payload["listener_alive"])
+        self.assertFalse(payload["gateway_alive"])
+        self.assertTrue(payload["rest_poller_alive"])
+        state = self.read_state()
+        self.assertIn("inflight", state)
+        self.assertEqual(state["poll_watermark"], "1000",
+                         "hook must not clobber poll_watermark")
+        kind, _ = self.run_hook()
+        self.assertEqual(kind, "SILENT", "inflight suppresses re-wake")
 
-    def test_invalid_json_line_is_parse_error(self):
-        self.spawn_named("listener.py")
-        self.write_queue(["{not json"])
-        kind, payload = self.run_hook()
-        self.assertEqual(kind, "WAKE")
-        self.assertTrue(payload.get("parse_error"))
-        self.assertEqual(payload.get("events"), [])
-
-    def test_spec3_non_numeric_pid_is_dead_not_crash(self):
-        with open(os.path.join(self.dir, "listener.pid"), "w",
-                  encoding="utf-8") as fh:
-            fh.write("not-a-pid")
+    def test_dead_rest_poller_wakes(self):
+        self.spawn_named("gateway_listener.py", "gateway_listener.pid")
         self.write_queue([])
         kind, payload = self.run_hook()
         self.assertEqual(kind, "WAKE")
-        self.assertFalse(payload["listener_alive"])
+        self.assertTrue(payload["gateway_alive"])
+        self.assertFalse(payload["rest_poller_alive"])
+
+    def test_gateway_process_is_not_the_rest_poller(self):
+        # rest pidfile points at a gateway_listener.py process: the
+        # exclusion must keep it from passing as the poller.
+        self.spawn_named("gateway_listener.py", "gateway_listener.pid")
+        self.spawn_named("gateway_listener.py", "rest_poller.pid")
+        self.write_queue([])
+        kind, payload = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        self.assertFalse(payload["rest_poller_alive"])
+
+    def test_events_after_woken_watermark_only(self):
+        self.spawn_both()
+        self.write_queue([self.event("999"), self.event("1000"),
+                          self.event("1001")])
+        self.write_state({"woken_watermark": "1000"})
+        kind, payload = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        self.assertEqual([e["message_id"] for e in payload["events"]],
+                         ["1001"])
+        self.assertEqual(payload["max_message_id"], "1001")
+
+    def test_snowflake_length_beats_lexicographic(self):
+        self.spawn_both()
+        self.write_queue([self.event("1000")])
+        self.write_state({"woken_watermark": "999"})
+        kind, payload = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        self.assertEqual(payload["new_events"], 1)
+
+    def test_parse_error_same_batch_valid_events_kept(self):
+        self.spawn_both()
+        self.write_queue([self.event("1001"), "{not json", "123",
+                          json.dumps({"channel_id": "2000",
+                                      "message_id": "abc"})])
+        kind, payload = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        self.assertTrue(payload["parse_error"])
+        self.assertEqual(payload["invalid_count"], 3)
+        self.assertEqual([e["message_id"] for e in payload["events"]],
+                         ["1001"])
+
+    def test_expired_inflight_rewakes(self):
+        self.spawn_both()
+        self.write_queue([self.event("1001")])
+        kind, _ = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        state = self.read_state()
+        state["inflight"]["ts"] = int(time.time()) - 601
+        self.write_state(state)
+        kind, _ = self.run_hook()
+        self.assertEqual(kind, "WAKE", "inflight TTL is 600s")
+
+    def test_new_event_during_inflight_rewakes(self):
+        self.spawn_both()
+        self.write_queue([self.event("1001")])
+        kind, _ = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        self.write_queue([self.event("1001"), self.event("1002")])
+        kind, payload = self.run_hook()
+        self.assertEqual(kind, "WAKE")
+        self.assertEqual(payload["max_message_id"], "1002")
 
 
 if __name__ == "__main__":

@@ -8,10 +8,13 @@ credentials*
 *.pem
 *.key
 
-# 執行期狀態
+# 執行期狀態（listener/hook）
 wake-queue.jsonl
-seen.json
+state.json
+state.json.lock
+state.json.tmp.*
 *.log
+*.log.1
 *.out
 *.pid
 __pycache__/

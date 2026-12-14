@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "discord-watchdog",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/discord-watchdog.sh",
+  "prompt": "Discord 雙監聽叫醒事件（Gateway 主監聽 + REST 補漏）。Wake payload 含 gateway_alive、rest_poller_alive、listener_alive（兩者皆活）、reason、new_events、events（每筆有 message_id/channel_id/guild_id/author_id/author_is_bot/content/trigger/received_at/source/targets）、parse_error、invalid_count、woken_watermark、max_message_id。\n\n決策管道是 Discord-first：討論、需要使用者拍板、正式成果回報都走 Discord 並標記使用者，不寫回主聊天室問使用者；敏感資料（帳密、token、個人財務）仍不放 Discord，改走安全管道並只在 Discord 通知已交付。\n\n處理步驟：\n1. 若 gateway_alive 或 rest_poller_alive 為 false：執行 listener 目錄的 ./run.sh ensure 重啟雙監聽（安裝路徑依你的環境，如 ~/workspace/custom-connectors/custom.discord-listener/run.sh），確認 gateway log 出現 READY、rest_poller 正常輪詢；重啟失敗就在 Discord 標記使用者（--to user）說明。\n2. 對每筆新事件：用 helper 讀上下文：python3 <helper 路徑>/discord.py messages --channel <channel_id> --limit 10，找到 message_id 對應原訊息，判斷對方（使用者或夥伴）需要什麼。\n3. 用同一 helper 回覆：send --channel <channel_id> --to <收件人> --content <文字>（需要回覆串接時加 --reply-to <message_id>）。--to 必填（user／partner／partner2／user,partner／none），工具自動加 <@id> 標記，內文提到收件人名字卻沒標記會被擋下，第三人稱提及才加 --allow-untagged-name。回覆使用者用 --to user；要夥伴處理或通知夥伴用 --to partner（或 user,partner）；一般回覆不是講給對方的不要標記，避免叫醒循環。回覆自然、簡短、繁體中文。\n4. 需要使用者拍板（錢、承諾、重要決定）時不要自行答應：在 Discord 以 --to user 標記使用者，把選項與影響講清楚等他回覆；正式成果也回報組長/使用者（--to user，必要時加夥伴）。\n5. 事件去重：不要重複回覆同一 message_id，已回覆過就跳過。處理完後更新 listener/state.json：把 woken_watermark 推進到已處理的最大 message_id（snowflake 字串，不可與 queue 行數混用），並清除 inflight（設為 null 或移除該 key），保留 poll_watermark 不動。若 payload 有 parse_error=true，同批檢查 wake-queue.jsonl 壞行（修復或移除），否則下一輪會再叫醒；無法判斷的壞行不要推進 watermark，在 Discord 標記使用者說明。未處理完的事件不要推進 watermark 越過它。\n6. 全程不要印出或外洩監聽 token（listener/token.txt）。處理完在 Discord 簡短回報即可，沒事不要打擾使用者。",
+  "poll_interval_secs": 15,
+  "script_timeout_secs": 30,
+  "delivery": {
+    "surface": "main"
+  },
+  "presentation_locale": "zh-TW"
+}
