@@ -1,0 +1,22 @@
+# 憑證與秘密，永不 commit
+token.txt
+*token*
+*.env
+.env*
+credentials*
+*secret*
+*.pem
+*.key
+
+# 執行期狀態
+wake-queue.jsonl
+seen.json
+*.log
+*.out
+*.pid
+__pycache__/
+*.pyc
+vendor/
+.write-lock
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*

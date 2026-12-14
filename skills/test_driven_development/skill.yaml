@@ -1,0 +1,5 @@
+name: test_driven_development
+title: Test-Driven Development
+description: "Build features or fix bugs test-first with a red-green loop at pre-agreed seams, including characterization tests for legacy PowerShell/Python scripts without a test framework. Use when the user asks for TDD, red-green-refactor, or adding tests before changing logic."
+category: "Work and knowledge"
+include_in_prompt: true

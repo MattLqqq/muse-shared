@@ -1,0 +1,5 @@
+name: frontend_design
+title: Frontend Design
+description: "Set a distinctive visual design direction before building or reshaping UI: ground the design in the subject, plan color/type/layout tokens, avoid generic AI-template defaults, and critique the result. Adapted from anthropics/skills frontend-design (Apache-2.0). For dashboard/internal tools, information density and readability outrank art direction; brief instructions always win. Use when building a new web page, Space, dashboard, widget, or poster, or restyling an existing interface; pair with web-design-guidelines for post-build accessibility/form/performance review."
+category: "Work and knowledge"
+include_in_prompt: true

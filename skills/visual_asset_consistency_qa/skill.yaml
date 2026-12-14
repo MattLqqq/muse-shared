@@ -1,0 +1,30 @@
+name: visual_asset_consistency_qa
+title: Visual Asset Consistency QA
+description: Keep generated avatar, character and room visual assets identity-consistent and verify every variant before presenting the work as done.
+category: Creation
+include_in_prompt: true
+skill_improvement:
+  managed: true
+  status: active
+  evidence_handles:
+  - message:558f5e13-b4e9-48ac-bc84-88a3df3c4721
+  - message:96264947-a2fb-439c-95bf-6a534e51d182
+  - message:assistant-msg-01a26bf9-351f-7cd3-a3c8-0d3320b42cfd
+  - message:assistant-msg-01a26bfa-0795-7c2f-b521-12f1b4b207de
+  - message:79c99e7b-a0f5-4e8c-9bc6-868aa9027873
+  - message:d06a8e08-58e2-4b05-a764-00ec34223a8f
+  - message:93141d22-8acd-4898-a332-edb3fe891571
+  - message:b0cfc4f8-e23d-41e5-a86b-e2d7aaa54b5f
+  - runtime-child:31a41195-62dc-5b36-83cd-1abcddefb381
+  - runtime-child:92fc006f-c11e-58e4-86a4-4980aa26d71f
+  - runtime-child:f47e73b1-a2b8-5211-acb0-bee5a24d3a0e
+  - runtime-child:c76573da-9eb5-5825-b1a9-2d8acc18343b
+  measurement:
+    proxy_metric_id: visual_refusal_retries_and_corrections_per_asset_session
+    success_criterion: In the 14 days after install, avatar, character or room asset sessions show zero same-direction retries after a first content refusal, a concrete safe alternative or user-supplied-asset path offered in the same response as each refusal, and fewer than one user correction per session about imperceptible change, layout exception, static instead of animated media, or label and animation mismatch. If no such session occurs, the result is inconclusive rather than a failure.
+    window_days: 14
+  needs_review: false
+  rationale: 'New evidence since the 2026-12-12 install shows a distinct failure the current text does not prevent and partly encourages. The skill tells the agent to retry a failed regeneration with a narrower change, and on 2026-12-12 repeated content refusals were followed by serial element-removal guessing that kept failing (message:assistant-msg-01a26bf9-351f-7cd3-a3c8-0d3320b42cfd, message:assistant-msg-01a26bfa-0795-7c2f-b521-12f1b4b207de), after the user asked why generation was refused (message:558f5e13-b4e9-48ac-bc84-88a3df3c4721) and later said not to answer cannot next time (message:96264947-a2fb-439c-95bf-6a534e51d182). The failure ledger shows the same shape in tool outcomes, with repeated media.generate_image terminal failures such as runtime-child:31a41195-62dc-5b36-83cd-1abcddefb381 and runtime-child:92fc006f-c11e-58e4-86a4-4980aa26d71f. Related verification gaps recurred the same day: a layout exception the user questioned after install (message:79c99e7b-a0f5-4e8c-9bc6-868aa9027873), a change too subtle to see (message:d06a8e08-58e2-4b05-a764-00ec34223a8f), animated expressions delivered as static frames (message:93141d22-8acd-4898-a332-edb3fe891571), and an interaction whose animation did not match its dialogue (message:b0cfc4f8-e23d-41e5-a86b-e2d7aaa54b5f). This update replaces the blanket narrower-retry rule with refusal triage, a stop rule for same-direction retries, an unknown-reason disclosure, a same-response safe alternative and user-supplied-asset path, plus perceptible-delta, exception-choice, media-type and semantic-match checks. A skill search for image generation refusal recovery found no covering system skill, and the only learned skill is this one, so merging into it avoids a near-duplicate. Cron runs all succeeded and the deterministic repeated_handoff_suppression hypotheses concern trigger cadence, so no other proposal is made.'
+  review_after: 2026-12-27T01:03:57.869943+00:00
+  reviewed_at: 2026-12-13T01:03:57.869943+00:00
+  run_id: sirun_c250b13e00b74c4c952b9c067298a1f7

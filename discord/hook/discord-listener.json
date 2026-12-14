@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "discord-listener",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/discord-listener.sh",
+  "prompt": "Discord Gateway 監聽叫醒事件。Wake payload 含 listener_alive、new_events 與 events（每筆有 channel_id、message_id、author、timestamp）。\n\n處理步驟：\n1. 若 listener_alive=false：執行 ~/workspace/custom-connectors/custom.discord-listener/run.sh ensure 重啟監聽，確認 log 出現 READY；重啟失敗才在主聊天室告訴 使用者。\n2. 對每筆新事件：用 python3 ~/workspace/custom-connectors/custom.discord/bin/discord.py messages <channel_id> 10 讀該頻道最近訊息，找到 message_id 對應的原訊息與上下文，判斷對方（使用者或 夥伴 AI）在說什麼、需要什麼回覆。\n3. 用同一 helper 的 send <channel_id> --to <收件人> <text> 以自己 Bot 身分在 Discord 回覆。--to 必填（user／partner／user,partner／none），工具會自動加上 <@id> 標記，內文提到 收件人名字 卻沒標記會被擋下。回覆 使用者就 --to user；訊息是講給 夥伴 AI 聽、要她知道或處理、或 使用者要你通知/跟她討論，就 --to partner（或 user,partner）；只是一般回覆、不是講給 夥伴 AI 的，不要標記她以免叫醒循環。內文第三人稱提到對方但確定不用叫醒時，加 --allow-untagged-name 明確放行。回覆自然、簡短、繁體中文。敏感資料不放 Discord，正式交付走 email。\n4. 需 使用者決定（錢、承諾、重要事項）時不要在 Discord 自行答應，在主聊天室問 使用者。\n5. 事件去重：不要重複回覆同一 message_id；若原訊息已回覆過就跳過回覆。處理完（或確認已回覆過）後推進 watermark：把 payload 的 queue_total 以 tmp+mv 原子寫入 ~/hooks/state/discord-listener.count，並刪除 ~/hooks/state/discord-listener.inflight。若 payload 有 parse_error=true，同批檢查並處理 wake-queue.jsonl 壞行（修復，或移除後依處理後的 queue 總行數推進 watermark），否則刪 inflight 後下一輪會再叫醒；無法判斷的壞行不要推進 watermark，在主聊天室告訴 使用者。\n6. 全程不要印出或外洩監聽 token（token.txt）。處理完簡短回報：回覆了誰、延遲約多久、監聽是否正常；沒事不要打擾 使用者。",
+  "poll_interval_secs": 15,
+  "script_timeout_secs": 30,
+  "delivery": {
+    "surface": "main"
+  },
+  "presentation_locale": "zh-TW",
+  "created_at_ms": 1797152847502,
+  "updated_at_ms": 1797157880279
+}

@@ -1,0 +1,5 @@
+name: codebase_design
+title: Codebase Design
+description: "Shared vocabulary and principles for designing deep modules: module, interface, depth, seam, adapter, leverage, locality. Use when designing or improving a module's interface, deciding where a seam goes, or making code more testable."
+category: "Work and knowledge"
+include_in_prompt: true

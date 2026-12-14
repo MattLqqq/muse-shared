@@ -1,0 +1,5 @@
+name: web_design_guidelines
+title: Web Design Guidelines
+description: "Post-build UI review checklist adapted from vercel-labs/agent-skills web-design-guidelines (rules pinned to web-interface-guidelines commit 434b7f9; upstream states MIT but ships no LICENSE file, so this adaptation is for local use only): audit interface code for accessibility, focus/keyboard, forms, animation, typography, images, performance, navigation/state, touch, dark mode, i18n, hydration, and copy, and report findings as file:line. Never fetch rules from the network or run npx. Brief instructions always win; for dashboard/internal tools information density and readability come first without relaxing accessibility basics. Use after building or restyling a web page, Space, dashboard, or widget, or when the user asks for a UI/accessibility review; pair with frontend_design, which sets design direction before building."
+category: "Work and knowledge"
+include_in_prompt: true

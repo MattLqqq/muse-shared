@@ -1,0 +1,5 @@
+name: grilling_with_docs
+title: Grilling With Docs
+description: "Interview the user in rounds to sharpen a coding plan or design before implementation, updating glossary and ADRs as decisions land. Before a coding task with real design decisions, ask the user one short question whether to grill first (he may forget the term); never start the interview itself unprompted, and never ask for small fixes, bug diagnosis, code review, settled specs or urgent work."
+category: "Work and knowledge"
+include_in_prompt: true

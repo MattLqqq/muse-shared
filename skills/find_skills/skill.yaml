@@ -1,0 +1,5 @@
+name: find_skills
+title: Find Skills
+description: "Find and evaluate existing skills before building a new one: check built-in skills and connectors first, then external candidates (e.g. skills.sh) with quality and risk checks, and present options for the user to approve. Use when the user asks whether a ready-made skill exists, a task clearly lacks a capability, or no feasible approach is found and work is stuck (proactive triggering only starts the search and evaluation); never auto-install external skills."
+category: "Work and knowledge"
+include_in_prompt: true

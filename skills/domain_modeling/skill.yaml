@@ -1,0 +1,5 @@
+name: domain_modeling
+title: Domain Modeling
+description: "Build and sharpen a codebase's domain model: challenge terminology against GLOSSARY.md, stress-test with concrete scenarios, and record ADRs sparingly. Use when discussing codebase terminology or editing a glossary/ADR, not for general note-taking."
+category: "Work and knowledge"
+include_in_prompt: true

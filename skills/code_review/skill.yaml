@@ -1,0 +1,5 @@
+name: code_review
+title: Code Review
+description: "Review code changes since a fixed point along two separate axes, Standards (repo coding standards plus a code-smell baseline) and Spec (faithfulness to the originating requirement). Use when the user asks to review a diff, branch or PR; not for reviewing documents or meeting notes."
+category: "Work and knowledge"
+include_in_prompt: true

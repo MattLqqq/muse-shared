@@ -1,0 +1,5 @@
+name: diagnosing_bugs
+title: Diagnosing Bugs
+description: "Diagnosis loop for hard bugs and performance regressions in code or automation: build a tight red-capable feedback loop, reproduce and minimise, rank falsifiable hypotheses, fix with a regression test. Not for trivial one-line fixes or service outages needing immediate mitigation first."
+category: "Work and knowledge"
+include_in_prompt: true
