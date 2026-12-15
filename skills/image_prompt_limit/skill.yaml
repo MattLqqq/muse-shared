@@ -1,0 +1,5 @@
+name: image_prompt_limit
+title: Image Prompt Limit Test
+description: 產圖關鍵字寫法：寫衣服構造、正常敘述、單一變因逐步推到極限，保留最後成功版。Use for avatar/scene image generation edits.
+category: Creation
+include_in_prompt: true
